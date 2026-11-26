@@ -2484,34 +2484,59 @@
     }
 
     /* ======================================================================
-       1. 讲解卡融合（v6）：按题配模块
+       1. 讲解卡：把引导融入「从零讲起 · 本题讲解」原有页签（v8）
        ------------------------------------------------------------------
-       当前是第几问，就只在「不会写？点这里」里给对应的那一小块：
-       第1问→句型改写  第2问→Y  第3问→X  第4问→控制变量+自检
-       内容全部用学生自己的题目来解释，不再整包输出。
+       1) 不再新增「不会写？点这里」页签（学生明确不要）。
+       2) 「举个例子」页签（原站给的是别人的例子）整块换成"就着我写的改"，
+          内容完全由学生自己已写的内容推出，不用别的例子。
+       3) 只处理当前这一题（qIdx）。
        ====================================================================== */
     function integrateConceptCard(origHtml, args) {
         if (typeof origHtml !== 'string' || !origHtml.includes('concept-card-body')) return origHtml;
-        if (origHtml.includes('u3GuidePanel')) return origHtml;      // 防重复
-        if (!/#stage1/.test(location.hash)) return origHtml;
+        if (origHtml.includes('u3-guide')) return origHtml;                        // 防重复
         if (!window.U3 || !U3.qGuideHTML) return origHtml;
 
         let qIdx = 0;
         try { qIdx = state.progress[1].qIdx || 0; } catch (e) { }
-        let html;
-        try { html = U3.qGuideHTML(qIdx); } catch (e) { return origHtml; }
+        let guide = '';
+        try { guide = U3.qGuideHTML(qIdx); } catch (e) { return origHtml; }
+        if (!guide) return origHtml;
 
-        // 插 tab：在最后一个 </button> 后加一个
-        let out = origHtml.replace(/(<\/button>)(\s*<\/div>\s*\n?\s*<div class="concept-panel)/,
-            `$1<button type="button" class="concept-tab" onclick="switchConceptTab(this)">🧭 不会写？点这里</button>$2`);
-        if (out === origHtml) {
-            // 兜底：直接插在 tabs 容器结束前
-            out = origHtml.replace(/<\/div>\s*\n?\s*<div class="concept-panel/,
-                `<button type="button" class="concept-tab" onclick="switchConceptTab(this)">🧭 不会写？点这里</button></div><div class="concept-panel`);
+        let out = origHtml;
+        const hasEg = out.includes('举个例子</button>');
+
+        /* 找到「问什么」页签的按钮位置，方便按顺序数面板 */
+        const btnRe = /<button type="button" class="concept-tab[^"]*"[^>]*>([^<]*)<\/button>/g;
+        const names = [];
+        let m;
+        while ((m = btnRe.exec(out)) !== null) names.push(m[1]);
+        const target = hasEg ? names.indexOf('举个例子') : -1;
+
+        if (hasEg && target >= 0) {
+            /* ① 按钮改名 */
+            out = out.replace('举个例子</button>', '就着我写的改</button><span hidden data-u3-guide="1"></span>');
+
+            /* ② 逐块扫描面板：只换第 target 个面板的"内层内容"，保留其外层 div 原样 */
+            const openRe = /<div class="concept-panel([^"]*)">/g;
+            const starts = [];
+            let mm;
+            while ((mm = openRe.exec(out)) !== null) starts.push({ at: mm.index, end: mm.index + mm[0].length });
+            if (starts.length > target) {
+                const s0 = starts[target].end;
+                const next = (starts[target + 1] ? starts[target + 1].at : out.length);
+                /* 该面板的收尾：从 next 往前找最后一个 </div> */
+                const tailIdx = out.lastIndexOf('</div>', next - 1);
+                if (tailIdx > s0) {
+                    out = out.slice(0, s0) + guide + out.slice(tailIdx);
+                }
+            }
+        } else {
+            /* 没有「举个例子」页签：末尾追加一个引导页签 + 面板 */
+            out = out.replace(/(<button type="button" class="concept-tab[^"]*"[^>]*>[^<]*<\/button>)(\s*<\/div>\s*<div class="concept-panel)/,
+                `$1<button type="button" class="concept-tab" onclick="switchConceptTab(this)">就着我写的改</button><span hidden data-u3-guide="1"></span>$2`);
+            out = out.replace(/<\/div>\s*<\/details>\s*$/,
+                `<div class="concept-panel">${guide}</div></div></details>`);
         }
-        // 插 panel：在 concept-card-body 的收尾 </div></details> 前
-        out = out.replace(/<\/div>\s*<\/details>\s*$/,
-            `<div class="concept-panel" id="u3GuidePanel">${html}</div></div></details>`);
         return out;
     }
 
@@ -2643,7 +2668,24 @@
             return p;
         };
 
-        /* --- 阶段三（初学者/进阶的 renderStage 分支） --- */
+        /* --- 「我没思路」第3步：保留参考示例，末尾补一句"换成你自己的" --- */
+        wrapFn('renderScaffoldHtml', function (origHtml, args) {
+            if (typeof origHtml !== 'string' || !origHtml.includes('scaffold-example')) return origHtml;
+            const stageNum = Number(args[0]), level = Number(args[1]);
+            if (stageNum !== 1 || level < 3) return origHtml;
+            if (origHtml.includes('u3-own-turn')) return origHtml;
+            if (!window.U3 || !U3.ownTurnHTML) return origHtml;
+            try {
+                let qIdx = 0;
+                try { qIdx = state.progress[1].qIdx || 0; } catch (e) { }
+                const tip = U3.ownTurnHTML(qIdx);
+                if (!tip) return origHtml;
+                /* 放在参考示例折叠框之后，学生不用展开也能看到 */
+                return origHtml.replace(/(<\/div>\s*<\/details>)/, '$1' + tip);
+            } catch (e) { return origHtml; }
+        });
+
+        /* --- 阶段二（数据收集）融入式引导 + 检查表 --- */
         wrapFn('renderStage', function (r, args) {
             const n = Number(args[0]);
             if (n === 2) setTimeout(() => { try { afterStage2(); } catch (e) { console.warn(e); } }, 400);
@@ -2725,122 +2767,123 @@
     };
 
     /* ======================================================================
-       0. 读学生的题目（用自己的题，不用别的例子）
+       0. 读学生写的东西（一切引导都从学生自己写的内容出发）
        ====================================================================== */
     U3.studentTopic = function () {
         const rd = (typeof state !== 'undefined' && state.researchDesign) || {};
-        const draft = (document.getElementById('answerInput') || {}).value || '';
-        const prog = (typeof state !== 'undefined' && state.progress && state.progress[1]) || {};
-        const tries = (prog.attempts || []).length;
-        let q = String(rd.question || '').trim();
-        if (!q && tries) { /* 第一问还没存档时，兜底用草稿里带问号的句子 */ }
+        const el = document.getElementById('answerInput');
+        const draft = (el && el.value || '').trim();
         return {
-            question: q,
+            question: String(rd.question || '').trim(),
             varY: String(rd.varY || '').trim(),
             varX: String(rd.varX || '').trim(),
             controls: String(rd.controls || '').trim(),
-            draft: draft.trim()
+            draft: draft
         };
     };
 
-    /* ======================================================================
-       A. 阶段一：按题配的引导（一个问题一块，简洁）
-       ====================================================================== */
-    function topicLine(t) {
-        /* 把学生的题目变成讲解里的"主角" */
-        if (t.question) return `你写的题目是「${esc(t.question)}」`;
-        if (t.draft) return `你刚才写的「${esc(t.draft.slice(0, 30))}${t.draft.length > 30 ? '…' : ''}」`;
-        return '你还没写下想研究的题目';
+    /* 学生这一题写了什么（没写就返回空串）——引导的第一句话永远先说这个 */
+    function whatWrote(t, qIdx) {
+        /* 该题自己写过什么；没写过就退回到题目原文（让学生永远有一个"自己的东西"可参照） */
+        const own = { 0: t.question || t.draft, 1: t.varY, 2: t.varX, 3: t.controls }[qIdx] || t.draft;
+        return String(own || '').trim();
     }
 
+    /* 从学生写的话里抓"两个东西"，用来套问句（抓不到就返回空数组） */
+    function pickTwoThings(text) {
+        const s = String(text || '').replace(/[，。；！？?]/g, '，');
+        /* 优先：A影响B / A对B / A和B 这类结构 */
+        const m = s.match(/([\u4e00-\u9fa5A-Za-z]{2,12})(?:对|影响了?|和|与|跟)([\u4e00-\u9fa5A-Za-z]{2,12})/);
+        if (m) return [m[1], m[2]];
+        /* 否则：取两个像"变量"的中文短语（去掉套话） */
+        const cleaned = s.replace(/我(想|要|打算|准备|希望|觉得|认为|研究|分析)|研究|分析|探讨|是否|如何|怎样|怎么|会不会|有没有|的|了|是|吗|呢|啊/g, ' ');
+        const toks = (cleaned.match(/[\u4e00-\u9fa5A-Za-z]{2,12}/g) || []).filter(x => x.length >= 2);
+        return toks.slice(0, 2);
+    }
+
+    /* ======================================================================
+       A. 阶段一引导：融入「从零讲起」讲解卡（v9）
+       ------------------------------------------------------------------
+       - 原「举个例子」页签改为「就着我写的改」，内容从学生自己写的话出发
+       - 每条控制在 3 句以内，白话、直接给动作
+       ====================================================================== */
     const GUIDE_BY_Q = {
-        0: {
-            title: '把想法写成一句研究问题',
-            body: t => {
-                const q = t.question || t.draft;
-                return `
-                <p style="margin:0 0 5px"><b>这一题只做一件事：</b>把你好奇的事，写成「X 变了，Y 会怎样？」的问句。</p>
-                ${q ? `
-                <p style="margin:0 0 5px">${topicLine(t)}。检查两下：① 里面有没有「谁→谁」的方向？（没有就补上）② 结尾能不能改成问号？（陈述句改问句就是研究问题）</p>
-                <p style="margin:0 0 5px"><b>套句式改一改：</b>「____ 增加了，____ 会减少吗？」「____ 越高，____ 是否越高？」——把你的两个东西填进去就行。</p>`
-                : `
-                <p style="margin:0 0 5px">先别管术语，想想你平时刷到的让你好奇的事：「外卖涨价了，点的人会变少吗？」「城市越大，上班时间越长吗？」</p>
-                <p style="margin:0 0 5px"><b>套句式改一改：</b>「____ 增加了，____ 会减少吗？」「____ 越高，____ 是否越高？」——把两个东西填进去，写进答题框就行。</p>`}
-                <div class="up3-note ok" style="margin-top:6px">过关标准：一句话、带问号、能看出"谁影响谁"。</div>`;
-            }
+        0: t => {
+            const w = whatWrote(t, 0);
+            return w
+                ? `<p>你写的是「${esc(w.slice(0, 40))}」。只改两处：① 找出这句话里"谁在变、谁跟着变"；② 套成「____ 变了，____ 会跟着变吗？」。</p>
+                   <p>结尾是问号就合格。</p>`
+                : `<p>想一件你真好齐的事，填进这个句子：「____ 变了，____ 会跟着变吗？」</p>
+                   <p>一句话、两个词、结尾问号，就合格。</p>`;
         },
-        1: {
-            title: '找出你题目里的"果"（Y）',
-            body: t => {
-                const src = t.varY ? `你写的「${esc(t.varY)}」` : (t.question ? `你的题目「${esc(t.question)}」` : '你的题目');
-                return `
-                <p style="margin:0 0 5px"><b>Y 就是"果"：</b>你研究中最后变动、被别人影响的东西。</p>
-                <p style="margin:0 0 5px">${src}——问自己：这里头<b>等着的那个结果</b>是什么？它就是 Y。光写名字不行，还要说清<b>拿什么数来量它</b>：哪个指标、什么单位、哪一年到哪一年。比如量"消费"用「居民人均消费支出（元/年）」，量"空气"用「PM2.5 年均浓度（微克/立方米）」，照这个格式写你的。</p>
-                <div class="up3-note ok" style="margin-top:6px">过关标准：Y = 指标名 + 单位 + 数据来源三个都写了。</div>`;
-            }
+        1: t => {
+            const w = whatWrote(t, 1);
+            return w
+                ? `<p>你写的是「${esc(w.slice(0, 40))}」。确认它是"被影响的那一方"，不是原因。</p>
+                   <p>再补两样：去国家统计局官网搜这个词，抄它最接近的正式栏目名；把表头单位（元、%、万人）一起抄下来。</p>`
+                : `<p>回到你的题目${t.question ? `「${esc(t.question.slice(0, 30))}」` : ''}，找出"被影响、会跟着变"的那样东西，就是这一格。</p>
+                   <p>然后去官网搜这个词，抄正式栏目名和单位。</p>`;
         },
-        2: {
-            title: '找出你题目里的"因"（X）',
-            body: t => {
-                const src = t.varX ? `你写的「${esc(t.varX)}」` : (t.question ? `你的题目「${esc(t.question)}」` : '你的题目');
-                return `
-                <p style="margin:0 0 5px"><b>X 就是"因"：</b>你怀疑是<b>它</b>在影响 Y 的那个东西。</p>
-                <p style="margin:0 0 5px">${src}——问自己：我猜是谁<b>引起</b>了那个结果？它就是 X。两个坑别踩：① X 和 Y 不能是同一个东西（"消费影响消费"没法研究）；② X 也要写清指标和单位，跟 Y 一样的标准。</p>
-                <p style="margin:0 0 5px">写完读一遍："____（X）变了，____（Y）跟着变"——通顺，就对了。</p>
-                <div class="up3-note ok" style="margin-top:6px">过关标准：X 有指标名和单位，且和 Y 不是一回事。</div>`;
-            }
+        2: t => {
+            const w = whatWrote(t, 2);
+            const y = t.varY;
+            const same = w && y && w.replace(/\s/g, '') === y.replace(/\s/g, '');
+            return `${same ? `<p><b>注意：</b>你这格和上一格写的一样。原因和结果不能是同一个东西。</p>` : ''}
+                ${w ? `<p>你写的是「${esc(w.slice(0, 40))}」。确认是它在推着结果走，不是反过来。</p>`
+                    : `<p>你的题目是${t.question ? `「${esc(t.question.slice(0, 30))}」` : '你自己那句'}。问自己：我猜是谁让里面那个结果变的？写下来就是这一格。</p>`}
+                <p>同样要换成官网正式名字，补上单位。</p>`;
         },
-        3: {
-            title: '把"第三者"排掉（控制变量）',
-            body: t => {
-                const src = t.question ? `拿你的题目「${esc(t.question)}」来说` : '拿你的题目来说';
-                return `
-                <p style="margin:0 0 5px"><b>这题在问"第三者"：</b>除了你的 X，还有什么东西也在同时影响 Y？${src}——不排掉"第三者"，别人会质疑：你看到的 Y 变化，会不会其实是"第三者"干的，跟 X 没关系？</p>
-                <p style="margin:0 0 5px"><b>找法：</b>想三个"这类研究大家都会提"的：① 经济水平 ② 人口规模 ③ 产业结构/政策。跟你题目对得上就写上，写 2~3 个就够，每个都要说清"它为什么也会影响 Y"。</p>
-                <div class="up3-note ok" style="margin-top:6px">过关标准：每个控制变量后面都跟了一句"为什么"。</div>
-                <details style="margin-top:5px"><summary style="cursor:pointer;font-size:12px;color:var(--text-light)">交卷前 30 秒自检（点开）</summary>
-                    <div style="font-size:12.5px;line-height:1.7;margin-top:3px">
-                    ① 研究问题是问句吗？② Y 和 X 都有指标、单位了吗？③ X 和 Y 不是同一个东西吧？④ 控制变量带"为什么"了吗？——全"是"就可以提交了。
-                    </div>
-                </details>`;
-            }
+        3: t => {
+            const w = whatWrote(t, 3);
+            const y = t.varY;
+            return `${w ? `<p>你写了「${esc(w.slice(0, 40))}」。每个后面补一句"它为什么也会影响结果"。</p>`
+                : `<p>你的题目是${t.question ? `「${esc(t.question.slice(0, 30))}」` : '你自己那句'}。除了里面的原因，还有谁会让结果不一样？写 2~3 个。</p>`}
+                <p>没头绪就从这三个里挑：经济水平、人口规模、政策松紧${y ? `——都对「${esc(y)}」有影响` : ''}。</p>`;
         }
     };
 
-    /* 精简版：不再单列"只讲这一题"横幅，标题并入正文首行，整体更紧凑 */
-    U3.qGuideHTML = function (qIdx) {
-        const g = GUIDE_BY_Q[qIdx] || GUIDE_BY_Q[0];
-        const t = U3.studentTopic();
-        return `
-        <div style="font-size:13px;line-height:1.65;color:var(--text)">
-            <p style="margin:0 0 5px"><b>🧭 只讲这一题：${esc(g.title)}</b></p>
-            ${g.body(t)}
-        </div>`;
+    const GUIDE_TITLE = {
+        0: '把你那句话改成一句研究问题',
+        1: '挑出你题目里的"结果"（Y）',
+        2: '挑出你题目里的"原因"（X）',
+        3: '想想还有谁在影响你的结果'
     };
 
-    /* ======================================================================
-       B. 白话引导：老师提问后追加"换个说法"，紧扣学生题目
-       ====================================================================== */
-    U3.plainSay = function (stageNum) {
-        const prog = (typeof state !== 'undefined' && state.progress && state.progress[stageNum]) || {};
-        const t = U3.studentTopic();
-        const q = t.question || t.draft;
-        const M = {
-            0: q
-                ? `老师用大白话说一遍这道题：你写了「${esc(q)}」——这道题就是让你把这句话再磨一磨：里头谁是因、谁是果？能不能改成带问号的一句？改好就过关。`
-                : `老师用大白话说：这题就是让你把"你好奇的一件事"写成一句带问号的话。不用背术语，想到啥写啥，比如"外卖涨价了，点的人会变少吗？"`,
-            1: q
-                ? `大白话版：你的题目是「${esc(q)}」。这题让你挑"果"——这句话里最后变的那个东西就是 Y。挑出来之后，再补一句"拿哪个数、什么单位来量它"。`
-                : `大白话版：这题让你挑"果"——你想解释的那个结果是什么？光报名字不行，还得说清拿哪个数、什么单位来量它。`,
-            2: q
-                ? `大白话版：你的题目是「${esc(q)}」。这题让你挑"因"——你猜是谁引起了那个结果？那就是 X。同样要写指标和单位，而且它不能跟 Y 是一回事。`
-                : `大白话版：这题让你挑"因"——你怀疑是谁引起了刚才那个"果"？把它写出来，配上指标和单位。`,
-            3: q
-                ? `大白话版：你的题目是「${esc(q)}」。这题让你排"第三者"——除了你的 X，还有谁也在偷偷影响 Y？写出 2~3 个，每个带一句"为什么要管它"。`
-                : `大白话版：这题让你排"第三者"——除了你的 X，还有谁也在影响 Y？写出 2~3 个，每个带一句"为什么要管它"。`
-        };
-        const say = M[String(prog.qIdx)] || M[0];
-        return `<div class="u3-plain">💡 老师换个说法：${say}</div>`;
+    U3.qGuideHTML = function (qIdx) {
+        const body = (GUIDE_BY_Q[qIdx] || GUIDE_BY_Q[0])(U3.studentTopic());
+        return `<div style="font-size:13px;line-height:1.7">
+            <p style="margin:0 0 5px"><b>${esc(GUIDE_TITLE[qIdx] || GUIDE_TITLE[0])}</b></p>${body}</div>`;
+    };
+
+    /* 「我没思路」第3步：给了参考示例之后，补一句"换成你自己的" */
+    const OWN_TURN = {
+        0: t => {
+            const w = whatWrote(t, 0);
+            return w
+                ? `把示例里的两样东西，换成你写的「${esc(w.slice(0, 24))}」里的两样，句子就是你的了。`
+                : `示例只是格式。把它的两个词换成你好奇的两个词，就是你的题目。`;
+        },
+        1: t => {
+            const q = t.question || t.draft;
+            return q ? `示例里那个"结果"，在你的题目「${esc(q.slice(0, 24))}」里对应哪个词？换成它就行。`
+                     : `看示例的结构：它是"结果 + 指标 + 单位"。你照这个结构写你的。`;
+        },
+        2: t => {
+            const y = t.varY;
+            return y ? `示例里"原因"那部分，换成能让「${esc(y.slice(0, 20))}」变化的东西，就对了。`
+                     : `看示例里原因是怎么写的：一个名词 + 一个指标 + 单位。照这个写你的。`;
+        },
+        3: t => {
+            const y = t.varY;
+            return y ? `示例里列的"别的因素"，你想想哪些也会让「${esc(y.slice(0, 20))}」不一样，换成它们。`
+                     : `示例列了两三个"别的因素"。你想两三个会让结果不一样的，就够用。`;
+        }
+    };
+
+    U3.ownTurnHTML = function (qIdx) {
+        const tip = (OWN_TURN[qIdx] || OWN_TURN[0])(U3.studentTopic());
+        return `<div class="u3-own-turn" style="margin-top:8px;padding:8px 10px;border-left:3px solid var(--primary);background:rgba(74,111,165,.07);border-radius:5px;font-size:12.5px;line-height:1.65">
+            <b>换成你自己的：</b>${tip}</div>`;
     };
 
     /* ======================================================================
